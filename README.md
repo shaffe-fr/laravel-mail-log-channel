@@ -21,7 +21,8 @@ Receive detailed error emails from your Laravel application. Plug it into Larave
 - **Code snippet** — source code around the error line, highlighted
 - **Smart stack trace** — application frames expanded, vendor frames collapsed
 - **SQL queries** — last 10 queries with bindings and execution time
-- **Request payload** — optional, redacted capture of the incoming request body and uploaded files
+- **Request payload** — optional capture of the incoming request body and uploaded files
+- **Redaction** — values with a sensitive name (passwords, tokens, card data…) are hidden everywhere in the email and its subject
 - **Throttling** — identical errors are deduplicated to avoid inbox flooding
 - **Level-based routing** — send to different recipients based on log level, suppress specific levels
 - **Editor links** — clickable file paths that open in your IDE
@@ -107,10 +108,10 @@ All options with their defaults:
     'query_limit' => 10,
 
     // Include the incoming request payload (opt-in, off by default).
-    // Sensitive fields (passwords, tokens, card data) are always redacted.
     'log_request_payload' => false,
 
-    // Extra field names to redact, merged with the built-in defaults.
+    // Extra names to redact everywhere in the email, merged with the
+    // built-in defaults (passwords, tokens, card data…).
     'redact_keys' => [],
 
     // Truncate scalar values longer than this many characters.
@@ -244,7 +245,7 @@ The last N SQL queries leading up to the error are included in the email, with b
 > [!WARNING]
 > Query **bindings are shown as-is and are not redacted**. This is intentional: the whole point of query logging is to reproduce the failing query, and masking the values would defeat it. As a result, a query such as `insert into users (email, password) values (?, ?)` will expose its bound values in the email.
 >
-> Treat error emails as **confidential**: send them to a controlled, access-restricted inbox, and set `'log_queries' => false` if your threat model can't accommodate this. The same applies to the request payload and context sections — redaction there is best-effort on **known** field names only.
+> Treat error emails as **confidential**: send them to a controlled, access-restricted inbox, and set `'log_queries' => false` if your threat model can't accommodate this. The other sections are [redacted by name](#redaction).
 
 ## Request Payload
 
@@ -256,29 +257,7 @@ Enable it per channel:
 'log_request_payload' => true,
 ```
 
-The payload is read with Laravel's `request->all()`, so it covers both form (`application/x-www-form-urlencoded`, `multipart/form-data`) and JSON requests. Nothing is captured on the console or when no request is available.
-
-### Redaction
-
-Sensitive fields are **always** redacted, recursively and case-insensitively. Their keys remain visible as `[REDACTED]` so you can tell which fields were present without seeing their values.
-
-The built-in list covers:
-
-| Category | Fields |
-|:---------|:-------|
-| Auth / secrets | `password`, `password_confirmation`, `current_password`, `new_password`, `secret`, `token`, `_token`, `access_token`, `refresh_token`, `api_key`, `apikey`, `api_token`, `authorization`, `client_secret` |
-| Card / PCI | `card_number`, `cardnumber`, `card_no`, `cc_number`, `ccnumber`, `cc_num`, `cvc`, `cvv`, `cvv2`, `cvc2`, `card_cvc`, `card_cvv`, `security_code`, `exp_month`, `exp_year`, `expiry`, `expiration`, `expiration_date`, `exp_date` |
-| Stripe | `stripe_token`, `stripetoken`, `payment_method`, `payment_intent`, `setup_intent` |
-| Braintree / PayPal | `payment_method_nonce`, `nonce` |
-| Bank details | `iban`, `bic`, `account_number`, `routing_number`, `sort_code` |
-
-Add your own field names — they are **merged** with the defaults, never replacing them:
-
-```php
-'redact_keys' => ['ssn', 'national_id'],
-```
-
-Redacted fields remain visible in the email as `[REDACTED]` so you can see **which** fields were submitted without exposing their values.
+The payload is read with Laravel's `request->all()`, so it covers both form (`application/x-www-form-urlencoded`, `multipart/form-data`) and JSON requests. Nothing is captured on the console or when no request is available. Sensitive fields are [redacted](#redaction).
 
 ### Size limits
 
@@ -297,6 +276,42 @@ To keep emails readable and within SMTP limits, the payload is bounded:
 ### Uploaded files
 
 Files are **described, never dumped** — only the original name, MIME type, and size are included. File contents are never read or attached.
+
+## Redaction
+
+Values with a sensitive name are **always** replaced with `[REDACTED]`, everywhere in the email and in its subject. The name stays visible, so you know the value was present.
+
+| Where | Example |
+|:------|:--------|
+| Request URL: parameters and route parameters | `/reset/[REDACTED]?token=[REDACTED]&page=2` |
+| Request payload, log context and Laravel `Context`, at any depth | `api_key: [REDACTED]` |
+| Command line | `artisan app:sync --password=[REDACTED] --api-key [REDACTED]` |
+| Log and exception messages, and any text value: URL parameters, connection strings, JSON | `host=db password=[REDACTED]`, `{"token":"[REDACTED]"}` |
+
+Credentials are also removed from URLs: `redis://:secret@cache/0` becomes `redis://cache/0`. A URL whose credentials cannot be located is hidden entirely.
+
+The built-in list covers:
+
+| Category | Fields |
+|:---------|:-------|
+| Auth / secrets | `password`, `password_confirmation`, `current_password`, `new_password`, `secret`, `token`, `_token`, `access_token`, `refresh_token`, `api_key`, `apikey`, `api_token`, `authorization`, `client_secret` |
+| Card / PCI | `card_number`, `cardnumber`, `card_no`, `cc_number`, `ccnumber`, `cc_num`, `cvc`, `cvv`, `cvv2`, `cvc2`, `card_cvc`, `card_cvv`, `security_code`, `exp_month`, `exp_year`, `expiry`, `expiration`, `expiration_date`, `exp_date` |
+| Stripe | `stripe_token`, `stripetoken`, `payment_method`, `payment_intent`, `setup_intent` |
+| Braintree / PayPal | `payment_method_nonce`, `nonce` |
+| Bank details | `iban`, `bic`, `account_number`, `routing_number`, `sort_code` |
+
+Add your own names — they are **merged** with the defaults, never replacing them:
+
+```php
+'redact_keys' => ['ssn', 'national_id'],
+```
+
+Case, dashes and underscores are ignored: `api_key`, `api-key`, `API-Key` and `apiKey` are the same name. In nested names such as `user[password]` or `auth.token`, each segment is checked.
+
+> [!WARNING]
+> Redaction only knows **names**. These are shown as-is: SQL queries and their bindings, source code, secrets written in the middle of a sentence, positional command arguments (`artisan user:create bob s3cret`), and short options (`-p s3cret`).
+>
+> A [custom Mailable](#configuration-reference) receives redacted `$content`, but `$records` still holds the original message, log context and Laravel `Context`.
 
 ## Editor Links
 

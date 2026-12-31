@@ -4,6 +4,7 @@ namespace Shaffe\MailLogChannel\Monolog\Formatters;
 
 use Monolog\Formatter\HtmlFormatter as BaseHtmlFormatter;
 use Monolog\LogRecord;
+use Shaffe\MailLogChannel\Redactor;
 
 class HtmlFormatter extends BaseHtmlFormatter
 {
@@ -13,12 +14,22 @@ class HtmlFormatter extends BaseHtmlFormatter
     /** @var bool Whether to collapse vendor frames in stack trace */
     protected bool $collapseVendorFrames;
 
-    public function __construct(?string $basePath = null, ?string $dateFormat = null, bool $collapseVendorFrames = true)
-    {
+    protected Redactor $redactor;
+
+    /**
+     * @param  array<int, string>  $redactKeys  Extra names to redact, merged with ContextProcessor::DEFAULT_REDACT_KEYS.
+     */
+    public function __construct(
+        ?string $basePath = null,
+        ?string $dateFormat = null,
+        bool $collapseVendorFrames = true,
+        array $redactKeys = []
+    ) {
         parent::__construct($dateFormat);
 
         $this->projectBasePath = $basePath ?: $this->detectBasePath();
         $this->collapseVendorFrames = $collapseVendorFrames;
+        $this->redactor = new Redactor($redactKeys);
     }
 
     /**
@@ -53,7 +64,7 @@ class HtmlFormatter extends BaseHtmlFormatter
             .'<tr><td style="background: '.$color.'; color: #fff; padding: 10px 15px; font-size: 16px; font-weight: bold; border-radius: 4px 4px 0 0;">'
             .htmlspecialchars($level).'</td></tr>'
             .'<tr><td style="padding: 15px; font-size: 18px; font-weight: bold; color: #1a1a1a; border-bottom: 1px solid #e5e5e5;">'
-            .htmlspecialchars($message).'</td></tr>'
+            .htmlspecialchars($this->redactor->text((string) $message)).'</td></tr>'
             .'<tr><td style="padding: 8px 15px; color: #888; font-size: 12px; border-bottom: 1px solid #e5e5e5;">'
             .$datetime->format('d M Y H:i:s T').'</td></tr>';
     }
@@ -227,7 +238,7 @@ class HtmlFormatter extends BaseHtmlFormatter
 
         $output = $this->sectionTitle('Exception');
         $output .= $this->keyValueRow('Class', '<code>'.htmlspecialchars(get_class($exception)).'</code>');
-        $output .= $this->keyValueRow('Message', htmlspecialchars($exception->getMessage()));
+        $output .= $this->keyValueRow('Message', htmlspecialchars($this->redactor->text($exception->getMessage())));
         $output .= $this->keyValueRow('File', $this->fileLink(
             $exception->getFile(),
             $exception->getLine(),
@@ -243,7 +254,7 @@ class HtmlFormatter extends BaseHtmlFormatter
         if ($previous) {
             $output .= $this->keyValueRow(
                 'Caused by',
-                '<code>'.htmlspecialchars(get_class($previous)).'</code>: '.htmlspecialchars($previous->getMessage())
+                '<code>'.htmlspecialchars(get_class($previous)).'</code>: '.htmlspecialchars($this->redactor->text($previous->getMessage()))
                 .' in '.$this->fileLink(
                     $previous->getFile(),
                     $previous->getLine(),
@@ -334,7 +345,7 @@ class HtmlFormatter extends BaseHtmlFormatter
 
         $output = $this->sectionTitle('Application Context');
 
-        foreach ($contextData as $key => $value) {
+        foreach ($this->redactor->value($contextData) as $key => $value) {
             if (is_array($value) || is_object($value)) {
                 $display = (string) json_encode($value, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
             } else {

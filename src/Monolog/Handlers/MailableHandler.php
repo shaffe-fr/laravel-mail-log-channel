@@ -7,6 +7,7 @@ use Illuminate\Support\Str;
 use Monolog\Handler\MailHandler;
 use Monolog\Logger;
 use Monolog\LogRecord;
+use Shaffe\MailLogChannel\Redactor;
 use Shaffe\MailLogChannel\Throttle\ThrottleState;
 
 class MailableHandler extends MailHandler
@@ -30,12 +31,15 @@ class MailableHandler extends MailHandler
      */
     protected ?array $levelRecipients = null;
 
+    protected Redactor $redactor;
+
     /**
      * Create the mailable handler.
      *
      * @param  int|string|\Monolog\Level  $level  The minimum logging level at which this handler will be triggered
      * @param  bool  $bubble  Whether the messages that are handled can bubble up the stack or not
      * @param  array<string, array>|null  $levelRecipients
+     * @param  array<int, string>  $redactKeys  Extra names to redact, merged with ContextProcessor::DEFAULT_REDACT_KEYS.
      *
      * @throws \Illuminate\Contracts\Container\BindingResolutionException
      */
@@ -45,13 +49,15 @@ class MailableHandler extends MailHandler
         $level = Logger::DEBUG,
         bool $bubble = true,
         ?ThrottleState $throttle = null,
-        ?array $levelRecipients = null
+        ?array $levelRecipients = null,
+        array $redactKeys = []
     ) {
         parent::__construct($level, $bubble);
         $this->mailable = $mailable;
         $this->subjectFormat = $subjectFormat;
         $this->throttle = $throttle;
         $this->levelRecipients = $levelRecipients;
+        $this->redactor = new Redactor($redactKeys);
     }
 
     /**
@@ -125,7 +131,7 @@ class MailableHandler extends MailHandler
         $extra = $record->extra ?? []; /** @phpstan-ignore nullCoalesce.property */
         $replacements = [
             '%level_name%' => $record->level->getName(),
-            '%message%' => $record->message,
+            '%message%' => $this->redactor->text($record->message),
             '%channel%' => $record->channel,
             '%datetime%' => $record->datetime->format('Y-m-d H:i:s'),
             '%env%' => $extra['environment']['app_env'] ?? '',

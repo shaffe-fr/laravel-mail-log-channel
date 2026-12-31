@@ -2,6 +2,21 @@
 
 All notable changes to `laravel-mail-log-channel` will be documented in this file.
 
+## Unreleased
+
+### Security
+
+- Redaction (`redact_keys` and the built-in list) only applied to the request payload. It now applies everywhere in the email and in its **subject**: request URL (parameters and route parameters), log context, Laravel `Context`, command line (`--password=x`, `--password x`), log and exception messages, and uploaded file names
+- Named secrets are redacted inside text values too: URL parameters, connection strings and JSON
+- Credentials are removed from URLs (`user:pass@`)
+
+### Changed
+
+- Redacted names ignore dashes and underscores (`api_key`, `api-key` and `apiKey` are the same name), and each segment of nested names is checked (`user[password]`, `auth.token`)
+- In `$record->extra['additional_context']`, objects are now arrays, as they were displayed
+
+SQL bindings are still shown as-is, as documented.
+
 ## 3.3.0 - 2026-08-03
 
 ### Added

@@ -5,11 +5,12 @@ namespace Shaffe\MailLogChannel\Monolog\Processors;
 use Monolog\LogRecord;
 use Monolog\Processor\ProcessorInterface;
 use Shaffe\MailLogChannel\QueryCollector;
+use Shaffe\MailLogChannel\Redactor;
 
 class ContextProcessor implements ProcessorInterface
 {
     /**
-     * Field names that are redacted from the request payload by default.
+     * Names whose values are redacted by default, everywhere in the email.
      *
      * Covers common authentication secrets and PCI / payment form fields used
      * by popular gateways (Stripe, Braintree, PayPal, generic card forms).
@@ -77,15 +78,17 @@ class ContextProcessor implements ProcessorInterface
 
     protected bool $logRequestPayload;
 
-    /** @var array<int, string> Lowercased field names to redact. */
+    /** @var array<int, string> Lowercased names to redact. Kept for subclasses: the Redactor does the work. */
     protected array $redactKeys;
+
+    protected Redactor $redactor;
 
     protected int $maxValueLength;
 
     protected int $maxKeys;
 
     /**
-     * @param  array<int, string>  $redactKeys  Extra field names to redact, merged with self::DEFAULT_REDACT_KEYS.
+     * @param  array<int, string>  $redactKeys  Extra names to redact, merged with self::DEFAULT_REDACT_KEYS.
      * @param  int  $maxValueLength  Max length of a scalar value before it is truncated.
      * @param  int  $maxKeys  Max number of keys kept per array level.
      */
@@ -104,6 +107,7 @@ class ContextProcessor implements ProcessorInterface
             'strtolower',
             array_merge(self::DEFAULT_REDACT_KEYS, $redactKeys)
         )));
+        $this->redactor = new Redactor($redactKeys);
         $this->maxValueLength = $maxValueLength;
         $this->maxKeys = $maxKeys;
     }
@@ -170,7 +174,7 @@ class ContextProcessor implements ProcessorInterface
 
         // Artisan command
         if (isset($_SERVER['argv'])) {
-            $context['command'] = implode(' ', $_SERVER['argv']);
+            $context['command'] = $this->redactor->command($_SERVER['argv']);
         }
 
         return $context;
@@ -183,7 +187,7 @@ class ContextProcessor implements ProcessorInterface
         try {
             $request = request();
             $context['method'] = $request->method();
-            $context['url'] = $request->fullUrl();
+            $context['url'] = $this->redactor->url($request->fullUrl(), $this->resolveRouteParameters($request));
             $context['route_name'] = optional($request->route())->getName();
             $context['controller'] = $this->resolveController($request);
             $context['ip'] = $request->ip();
@@ -198,6 +202,20 @@ class ContextProcessor implements ProcessorInterface
         }
 
         return $context;
+    }
+
+    /**
+     * The values found in the path, before any model binding.
+     *
+     * @return array<string, mixed>
+     */
+    protected function resolveRouteParameters($request): array
+    {
+        try {
+            return $request->route()?->originalParameters() ?? [];
+        } catch (\Throwable) {
+            return []; // The route is not bound yet
+        }
     }
 
     protected function resolveController($request): ?string
@@ -355,8 +373,8 @@ class ContextProcessor implements ProcessorInterface
 
         foreach ($data as $key => $value) {
             // Redacted keys don't consume the maxKeys budget.
-            if (is_string($key) && in_array(strtolower($key), $this->redactKeys, true)) {
-                $result[$key] = '[REDACTED]';
+            if (is_string($key) && $this->redactor->isSensitive($key)) {
+                $result[$key] = Redactor::REDACTED;
 
                 continue;
             }
@@ -404,6 +422,10 @@ class ContextProcessor implements ProcessorInterface
             return '['.gettype($value).']';
         }
 
+        // Before the truncation, which could hide the end of a secret and show
+        // its start.
+        $value = $this->redactor->text($value);
+
         $length = mb_strlen($value);
 
         if ($length <= $this->maxValueLength) {
@@ -437,7 +459,7 @@ class ContextProcessor implements ProcessorInterface
 
                 if ($file instanceof \Symfony\Component\HttpFoundation\File\UploadedFile) {
                     $described[] = [
-                        'name' => $file->getClientOriginalName(),
+                        'name' => $this->redactor->text($file->getClientOriginalName()),
                         'type' => $file->getClientMimeType(),
                         'size' => $file->getSize(),
                     ];
@@ -527,6 +549,6 @@ class ContextProcessor implements ProcessorInterface
         // Monolog record context (excluding the exception itself)
         $data = array_diff_key($context, ['exception' => true]);
 
-        return ! empty($data) ? $data : null;
+        return ! empty($data) ? $this->redactor->value($data) : null;
     }
 }

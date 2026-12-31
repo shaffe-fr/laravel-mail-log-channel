@@ -34,18 +34,24 @@ class MailLogger
             $config
         );
 
+        $redactKeys = $this->config('redact_keys') ?? [];
+
         $mailHandler = new MailableHandler(
             $this->buildMailable(),
             $this->config('subject_format') ?? '[%level_name%] [%env%] %context% — %message%',
             $this->config('level'),
             $this->config('bubble'),
             $this->buildThrottle(),
-            $this->buildLevelRecipients()
+            $this->buildLevelRecipients(),
+            $redactKeys
         );
 
         $collapseVendorFrames = $this->config('collapse_vendor_frames') ?? true;
 
-        $mailHandler->setFormatter(new HtmlFormatter(collapseVendorFrames: $collapseVendorFrames));
+        $mailHandler->setFormatter(new HtmlFormatter(
+            collapseVendorFrames: $collapseVendorFrames,
+            redactKeys: $redactKeys
+        ));
 
         $queryCollector = null;
 
@@ -57,7 +63,7 @@ class MailLogger
         $mailHandler->pushProcessor(new ContextProcessor(
             $queryCollector,
             $this->config('log_request_payload') ?? false,
-            $this->config('redact_keys') ?? [],
+            $redactKeys,
             $this->config('payload_max_value_length') ?? 500,
             $this->config('payload_max_keys') ?? 50,
         ));
